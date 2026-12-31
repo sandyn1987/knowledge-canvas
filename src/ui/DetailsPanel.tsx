@@ -3,10 +3,11 @@ import {
 } from 'lucide-react';
 import { useEffect, useRef, type ReactNode } from 'react';
 import {
-  cardKinds, cardTitle, directions, displayModes, relationTypes,
+  cardKindOptions, cardTitle, directions, displayModes, relationTypes,
   type Card, type CardFields, type Connection, type ConnectionFields, type DisplayMode, type Placement,
 } from '../domain/model';
 import { hasCardContent } from '../domain/operations';
+import { CardMarkdown } from './Markdown';
 
 export function DetailsPanel({ onClose, onBlur, children }: {
   onClose(): void; onBlur(): void; children: ReactNode;
@@ -43,10 +44,7 @@ function Label({ children }: { children: ReactNode }) {
   return <span className="field-label">{children}</span>;
 }
 
-function CardKind({ kind }: { kind: Card['kind'] }) {
-  const item = cardKinds[kind];
-  return <span className="kind-pill" style={{ color: item.color, background: item.tint }}><i />{item.label}</span>;
-}
+type CardKinds = ReturnType<typeof cardKindOptions>;
 
 export function DisplayChooser({ mode, onChange }: { mode?: DisplayMode; onChange(mode: DisplayMode): void }) {
   return <div className="display-field">
@@ -58,17 +56,22 @@ export function DisplayChooser({ mode, onChange }: { mode?: DisplayMode; onChang
   </div>;
 }
 
-export function CardDetails({ card, placement, onEdit, onMode, onWidth }: {
-  card: Card; placement: Placement; onEdit(): void; onMode(mode: DisplayMode): void; onWidth(width: number): void;
+export function CardDetails({ card, placement, kinds, onEdit, onMode, onWidth, children }: {
+  card: Card; placement?: Placement; kinds: CardKinds; onEdit?(): void;
+  onMode(mode: DisplayMode): void; onWidth(width: number): void; children?: ReactNode;
 }) {
+  const kind = kinds.get(card.kind)!;
   return <div className="detail-form">
     <div className="selection-heading"><FileText size={17} /><h3>カード</h3></div>
     <div className="selected-card-info">
-      <CardKind kind={card.kind} />
+      <span className="kind-pill" style={{ background: kind.tint }}><i style={{ background: kind.color }} />{kind.label}</span>
       <p>{cardTitle(card)}</p>
     </div>
-    <button type="button" className="secondary-button edit-action" onClick={onEdit}><Pencil size={15} />カードを編集</button>
-    <DisplayChooser mode={placement.displayMode} onChange={onMode} />
+    {onEdit && <button type="button" className="secondary-button edit-action" onClick={onEdit}><Pencil size={15} />カードを編集</button>}
+    {!placement && card.body.trim() && <details className="stroke-options"><summary>本文<ChevronDown size={15} /></summary>
+      <CardMarkdown body={card.body} />
+    </details>}
+    {placement && <><DisplayChooser mode={placement.displayMode} onChange={onMode} />
     <label className="field">
       <Label>横幅（px）</Label>
       <input key={`${placement.id}:${placement.width}`} defaultValue={Math.round(placement.width)} type="number" min={160} max={1200} step={1}
@@ -78,7 +81,8 @@ export function CardDetails({ card, placement, onEdit, onMode, onWidth }: {
           event.currentTarget.value = String(Math.min(1200, Math.max(160, Number.isFinite(number) ? number : placement.width)));
         }}
         onKeyDown={event => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) event.currentTarget.blur(); }} />
-    </label>
+    </label></>}
+    {children}
   </div>;
 }
 
@@ -93,9 +97,9 @@ export function MultipleDetails({ cards, edges, mode, onMode, onConnect }: {
   </div>;
 }
 
-export function CardEditor({ draft, isNew, onChange, onDone, onDiscard, onComposing }: {
+export function CardEditor({ draft, isNew, kinds, onChange, onDone, onDiscard, onComposing }: {
   draft: CardFields; isNew: boolean; onChange(fields: CardFields): void; onDone(): void;
-  onDiscard(): void; onComposing(composing: boolean): void;
+  onDiscard(): void; onComposing(composing: boolean): void; kinds: CardKinds;
 }) {
   const body = useRef<HTMLTextAreaElement>(null);
   useEffect(() => body.current?.focus(), []);
@@ -114,7 +118,7 @@ export function CardEditor({ draft, isNew, onChange, onDone, onDiscard, onCompos
       onChange={event => onChange({ ...draft, body: event.target.value })} /></label>
     <label className="field"><Label>種別</Label><select aria-label="種別" value={draft.kind}
       onChange={event => onChange({ ...draft, kind: event.target.value as Card['kind'] })}>
-      {Object.entries(cardKinds).map(([key, item]) => <option key={key} value={key}>{item.label}</option>)}
+      {Array.from(kinds, ([key, item]) => <option key={key} value={key}>{item.label}</option>)}
     </select></label>
     <label className="field"><Label>要約</Label><textarea aria-label="要約" rows={2} value={draft.summary} placeholder="任意"
       onChange={event => onChange({ ...draft, summary: event.target.value })} /></label>

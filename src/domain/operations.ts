@@ -9,19 +9,28 @@ export function hasCardContent(card: CardFields) {
   return Boolean(card.title.trim() || card.body.trim());
 }
 
-export function addCard(workspace: Workspace, cardId: string, placementId: string, canvasId: string,
+export function addCard(workspace: Workspace, cardId: string, placementId: string, canvasId: string | undefined,
   position: { x: number; y: number }, fields: CardFields): Workspace {
-  if (!hasCardContent(fields) || !workspace.canvases.some(canvas => canvas.id === canvasId) ||
+  if (!hasCardContent(fields) || (canvasId && !workspace.canvases.some(canvas => canvas.id === canvasId)) ||
       workspace.cards.some(card => card.id === cardId) || workspace.placements.some(item => item.id === placementId)) {
     return workspace;
   }
   const now = new Date().toISOString();
   const card: Card = { ...fields, id: cardId, createdAt: now, updatedAt: now };
-  const zOrder = workspace.placements.reduce((max, item) => Math.max(max, item.zOrder), 0) + 1;
+  const next = { ...workspace, cards: [...workspace.cards, card] };
+  return canvasId ? placeCard(next, placementId, canvasId, cardId, position) : next;
+}
+
+export function placeCard(workspace: Workspace, id: string, canvasId: string, cardId: string,
+  position: { x: number; y: number }, duplicate = false): Workspace {
+  if (!workspace.canvases.some(canvas => canvas.id === canvasId) ||
+      !workspace.cards.some(card => card.id === cardId && !card.deletedAt) ||
+      workspace.placements.some(item => item.id === id || (!duplicate && item.canvasId === canvasId && item.cardId === cardId))) return workspace;
+  const zOrder = workspace.placements.reduce((max, item) => item.canvasId === canvasId ? Math.max(max, item.zOrder) : max, 0) + 1;
   const placement: Placement = {
-    ...position, id: placementId, canvasId, cardId, width: DEFAULT_WIDTH, displayMode: 'full', zOrder,
+    ...position, id, canvasId, cardId, width: DEFAULT_WIDTH, displayMode: 'full', zOrder,
   };
-  return { ...workspace, cards: [...workspace.cards, card], placements: [...workspace.placements, placement] };
+  return { ...workspace, placements: [...workspace.placements, placement] };
 }
 
 export function editCard(workspace: Workspace, id: string, fields: CardFields): Workspace {
@@ -101,11 +110,9 @@ export function deletionImpact(workspace: Workspace, placementIds: string[], edg
   const selectedPlacements = new Set(placementIds);
   const selectedEdges = new Set(edgeIds);
   const placements = workspace.placements.filter(item => selectedPlacements.has(item.id));
-  const surviving = new Set(workspace.placements.filter(item => !selectedPlacements.has(item.id)).map(item => item.cardId));
-  const cards = new Set(placements.map(item => item.cardId).filter(id => !surviving.has(id)));
   const edges = workspace.connections.filter(edge => selectedEdges.has(edge.id) ||
     selectedPlacements.has(edge.fromPlacementId) || selectedPlacements.has(edge.toPlacementId));
-  return { placements: new Set(placements.map(item => item.id)), cards, edges: new Set(edges.map(edge => edge.id)) };
+  return { placements: new Set(placements.map(item => item.id)), edges: new Set(edges.map(edge => edge.id)) };
 }
 
 export function deleteSelection(workspace: Workspace, placementIds: string[], edgeIds: string[]): Workspace {
@@ -113,7 +120,18 @@ export function deleteSelection(workspace: Workspace, placementIds: string[], ed
   if (!impact.placements.size && !impact.edges.size) return workspace;
   return {
     ...workspace, placements: workspace.placements.filter(item => !impact.placements.has(item.id)),
-    cards: workspace.cards.filter(item => !impact.cards.has(item.id)),
     connections: workspace.connections.filter(item => !impact.edges.has(item.id)),
+  };
+}
+
+export function setCardTrashed(workspace: Workspace, id: string, trashed: boolean): Workspace {
+  const card = workspace.cards.find(item => item.id === id);
+  if (!card || Boolean(card.deletedAt) === trashed) return workspace;
+  const updatedAt = new Date().toISOString();
+  const { deletedAt: _previous, ...rest } = card;
+  return {
+    ...workspace, cards: workspace.cards.map(item => item.id === id
+      ? { ...rest, updatedAt, ...(trashed ? { deletedAt: updatedAt } : {}) }
+      : item),
   };
 }

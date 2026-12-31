@@ -1,7 +1,7 @@
 {
   "name": "knowledge-canvas",
   "productName": "Knowledge Canvas",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "main": "desktop-dist/desktop/bootstrap.cjs",
@@ -12,7 +12,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.desktop.json",
     "build": "tsc -p tsconfig.desktop.json && vite build",
     "test": "tsc -p tsconfig.desktop.json && node --test tests/*.test.mjs",
-    "test:ui": "node tests/ui.mjs",
+    "test:ui": "node tests/ui.mjs && node tests/library-ui.mjs",
     "test:perf": "node tests/performance.mjs"
   },
   "dependencies": {

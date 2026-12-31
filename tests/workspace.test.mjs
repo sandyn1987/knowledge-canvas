@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { resolve, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
@@ -9,7 +9,11 @@ import { createWorkspace, validateWorkspace } from '../desktop-dist/src/domain/m
 import {
   addCard, addConnection, changePlacements, deleteSelection, editCard, editConnection, emptyCard, setDisplayMode,
   setConnectionLabelsVisible, setRelationLegendVisible,
+  placeCard, setCardTrashed,
 } from '../desktop-dist/src/domain/operations.js';
+import {
+  defaultFilters, findCards, removeCanvas, removeCatalogItem, saveCanvas, saveCatalogItem, saveFolder, updateCardMetadata,
+} from '../desktop-dist/src/domain/library.js';
 
 const uid = () => crypto.randomUUID();
 const now = () => new Date().toISOString();
@@ -151,4 +155,89 @@ test('databases with unknown versions are left intact', async t => {
   } finally {
     reopened.close();
   }
+});
+
+test('v1 upgrades only after a recoverable snapshot and loads v1 JSON', async t => {
+  const folder = await temp(t);
+  const path = join(folder, 'legacy.sqlite');
+  const db = new WorkspaceDb(path);
+  const { workspace } = example(db.load().workspace);
+  const revision = db.save(workspace, db.load().revision);
+  db.close();
+
+  const prior = new DatabaseSync(path);
+  const metadata = JSON.parse(prior.prepare('SELECT metadata FROM workspace').get().metadata);
+  prior.prepare('UPDATE workspace SET metadata = ?').run(JSON.stringify({ ...metadata, schemaVersion: 1 }));
+  prior.exec('DROP TABLE canvasFolders; DROP TABLE tags; DROP TABLE sources; DROP TABLE cardTypes; PRAGMA user_version=1;');
+  prior.close();
+  await writeFile(join(folder, 'backups'), 'block snapshot');
+  assert.throws(() => new WorkspaceDb(path), /EEXIST/);
+  const unchanged = new DatabaseSync(path, { readOnly: true });
+  assert.equal(unchanged.prepare('PRAGMA user_version').get().user_version, 1);
+  assert.equal(unchanged.prepare('SELECT COUNT(*) AS count FROM cards').get().count, 2);
+  unchanged.close();
+  await rm(join(folder, 'backups'));
+
+  const migrated = new WorkspaceDb(path);
+  try {
+    assert.deepEqual(migrated.load(), { workspace, revision, location: path });
+  } finally { migrated.close(); }
+  const backups = await readdir(join(folder, 'backups'));
+  assert.equal(backups.length, 1);
+  const backup = new DatabaseSync(join(folder, 'backups', backups[0]), { readOnly: true });
+  try {
+    assert.equal(backup.prepare('PRAGMA user_version').get().user_version, 1);
+    assert.equal(JSON.parse(backup.prepare('SELECT payload FROM connections').get().payload).id, workspace.connections[0].id);
+  } finally { backup.close(); }
+
+  const { canvasFolders: _folders, tags: _tags, sources: _sources, cardTypes: _kinds, ...legacy } = workspace;
+  const exported = join(folder, 'legacy.json');
+  await writeFile(exported, JSON.stringify({ ...legacy, schemaVersion: 1 }));
+  assert.deepEqual(await readBackup(exported), workspace);
+});
+
+test('shared placements, library filters, and the trash maintain independent references', () => {
+  const { workspace: initial, first, second } = example();
+  const originalCanvas = initial.canvases[0].id;
+  const firstCard = initial.placements[0].cardId;
+  const secondCard = initial.placements[1].cardId;
+  const canvas = uid();
+  const duplicate = uid();
+  const folder = uid();
+  const nested = uid();
+  const tag = uid();
+  const one = uid();
+  const two = uid();
+  let workspace = saveFolder(initial, { id: folder, name: '読書' });
+  workspace = saveFolder(workspace, { id: nested, parentId: folder, name: '整理' });
+  assert.throws(() => saveFolder(workspace, { id: folder, parentId: nested, name: '読書' }), /移動できません/);
+  workspace = saveCanvas(workspace, canvas, { name: '別キャンバス', purpose: '', description: '', folderId: nested });
+  workspace = saveCatalogItem(workspace, 'tags', { id: tag, name: '実験' });
+  assert.throws(() => saveCatalogItem(workspace, 'tags', { id: uid(), name: ' 実験 ' }), /同じ名前/);
+  const source = { type: 'book', title: '参考資料', author: '架空の著者', url: '', state: 'unread', note: '' };
+  workspace = saveCatalogItem(workspace, 'sources', { ...source, id: one });
+  workspace = saveCatalogItem(workspace, 'sources', { ...source, id: two, title: '別の資料' });
+  workspace = updateCardMetadata(workspace, firstCard, { tagIds: [tag], sourceLinks: [
+    { sourceId: one, locator: '第3章' }, { sourceId: two, locator: 'p. 42' },
+  ] });
+  workspace = placeCard(workspace, duplicate, canvas, firstCard, { x: 180, y: 240 });
+  assert.equal(placeCard(workspace, uid(), canvas, firstCard, { x: 1, y: 2 }), workspace);
+  assert.equal(findCards(workspace, 'library', {
+    ...defaultFilters, canvas, tag, kind: 'note', source: two, query: '本文だけ 第3章',
+  })[0].id, firstCard);
+  assert.equal(findCards(workspace, 'inbox', defaultFilters).length, 0);
+  workspace = deleteSelection(workspace, [first], []);
+  assert.equal(workspace.cards.length, 2);
+  assert.equal(workspace.placements.find(item => item.id === duplicate).cardId, firstCard);
+  workspace = setCardTrashed(workspace, firstCard, true);
+  assert.deepEqual(findCards(workspace, 'trash', defaultFilters).map(card => card.id), [firstCard]);
+  assert.deepEqual(findCards(workspace, 'library', defaultFilters).map(card => card.id), [secondCard]);
+  workspace = setCardTrashed(workspace, firstCard, false);
+  assert.equal(workspace.placements.find(item => item.id === duplicate).cardId, firstCard);
+  workspace = removeCatalogItem(workspace, 'sources', one);
+  assert.deepEqual(workspace.cards[0].sourceLinks, [{ sourceId: two, locator: 'p. 42' }]);
+  workspace = removeCanvas(workspace, originalCanvas);
+  assert.equal(workspace.placements.some(item => item.id === second), false);
+  assert.equal(findCards(workspace, 'inbox', defaultFilters)[0].id, secondCard);
+  assert.deepEqual(validateWorkspace(workspace), workspace);
 });

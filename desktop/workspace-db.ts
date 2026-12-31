@@ -1,4 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
+import { mkdirSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import {
   createWorkspace, SCHEMA_VERSION, validateWorkspace, type Workspace,
 } from '../src/domain/model.js';
@@ -20,11 +22,14 @@ const schema = `
   CREATE INDEX connections_by_target ON connections(canvas_id, to_id);
 `;
 
-const tables = ['canvases', 'cards', 'placements', 'connections'] as const;
+const coreTables = ['canvases', 'cards', 'placements', 'connections'] as const;
+const libraryTables = ['canvasFolders', 'tags', 'sources', 'cardTypes'] as const;
+const tables = [...libraryTables, ...coreTables] as const;
+const librarySchema = libraryTables.map(table => `CREATE TABLE ${table} (id TEXT PRIMARY KEY, payload TEXT NOT NULL) STRICT;`).join('\n');
 type Table = typeof tables[number];
 
 function metadataOf({ canvases: _canvases, cards: _cards, placements: _placements,
-  connections: _connections, ...metadata }: Workspace) {
+  connections: _connections, canvasFolders: _folders, tags: _tags, sources: _sources, cardTypes: _types, ...metadata }: Workspace) {
   return metadata;
 }
 
@@ -59,12 +64,27 @@ export class WorkspaceDb {
   private prepareSchema() {
     const { user_version: version } = this.db.prepare('PRAGMA user_version').get()!;
     if (version === SCHEMA_VERSION) return;
+    if (version === 1) {
+      this.transaction(() => {
+        const migrated = this.read(coreTables);
+        const folder = join(dirname(this.path), 'backups');
+        mkdirSync(folder, { recursive: true });
+        const snapshot = join(folder, `before-v2-${crypto.randomUUID()}.sqlite`);
+        const reader = new DatabaseSync(this.path, { readOnly: true });
+        try { reader.prepare('VACUUM INTO ?').run(snapshot); } finally { reader.close(); }
+        this.db.exec(librarySchema);
+        this.db.prepare('UPDATE workspace SET metadata = ? WHERE singleton = 1')
+          .run(JSON.stringify(metadataOf(migrated.workspace)));
+        this.db.exec(`PRAGMA user_version=${SCHEMA_VERSION}`);
+      });
+      return;
+    }
     if (version !== 0 || this.db.prepare("SELECT 1 FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' LIMIT 1").get()) {
       throw new Error('SQLiteの形式を認識できません。既存のファイルを確認してください。');
     }
     // The first migration initializes a brand-new database. There is no prior data to back up.
     this.transaction(() => {
-      this.db.exec(schema);
+      this.db.exec(schema + librarySchema);
       const initial = createWorkspace();
       this.db.prepare('INSERT INTO workspace VALUES (1, ?, 0)').run(JSON.stringify(metadataOf(initial)));
       this.upsert('canvases', initial.canvases[0]);
@@ -72,7 +92,7 @@ export class WorkspaceDb {
     });
   }
 
-  private read(): StoredWorkspace {
+  private read(activeTables: readonly Table[] = tables): StoredWorkspace {
     const metadata = this.db.prepare('SELECT metadata, revision FROM workspace WHERE singleton = 1').get();
     if (!metadata || typeof metadata.metadata !== 'string' || typeof metadata.revision !== 'number') {
       throw new Error('ワークスペース情報を読み込めません。');
@@ -80,8 +100,7 @@ export class WorkspaceDb {
     const records = (table: Table) => this.db.prepare(`SELECT payload FROM ${table} ORDER BY rowid`).all()
       .map(row => JSON.parse(String(row.payload)) as unknown);
     const workspace = validateWorkspace({
-      ...JSON.parse(metadata.metadata), canvases: records('canvases'), cards: records('cards'),
-      placements: records('placements'), connections: records('connections'),
+      ...JSON.parse(metadata.metadata), ...Object.fromEntries(activeTables.map(table => [table, records(table)])),
     });
     return { workspace, revision: metadata.revision, location: this.path };
   }

@@ -1,20 +1,22 @@
 import {
   BaseEdge, ConnectionMode, EdgeLabelRenderer, Handle, MarkerType, NodeResizeControl, Position, ReactFlow, SelectionMode,
-  applyEdgeChanges, applyNodeChanges, getBezierPath, useOnViewportChange, useReactFlow,
-  type Edge, type EdgeProps, type Node, type NodeProps, type OnSelectionChangeParams, type XYPosition,
+  applyEdgeChanges, applyNodeChanges, getBezierPath, useNodesInitialized, useOnViewportChange, useReactFlow,
+  type Edge, type EdgeProps, type Node, type NodeProps, type XYPosition,
 } from '@xyflow/react';
 import { ChevronsUpDown, Expand, Minus, Plus, RectangleHorizontal } from 'lucide-react';
-import { createContext, memo, useCallback, useContext, useLayoutEffect, useMemo, useState, type MouseEvent } from 'react';
+import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import {
-  MAX_WIDTH, MIN_WIDTH, cardKinds, cardSummary, cardTitle, connectionSides, relationTypes,
+  MAX_WIDTH, MIN_WIDTH, cardKindOptions, cardSummary, cardTitle, connectionSides, relationTypes,
   type Card, type Connection, type ConnectionSide, type ConnectionSides, type DisplayMode, type Placement, type Workspace,
 } from '../domain/model';
 import { CardMarkdown } from '../ui/Markdown';
 import { EmptyIllustration } from '../ui/Icons';
 import { RelationLegend } from '../ui/ConnectionDisplay';
 
-type CardNode = Node<{ card: Card; mode: DisplayMode }, 'knowledge-card'>;
+type KindStyle = NonNullable<ReturnType<ReturnType<typeof cardKindOptions>['get']>>;
+type CardNode = Node<{ card: Card; mode: DisplayMode; kind: KindStyle }, 'knowledge-card'>;
 type RelationEdge = Edge<{ connection: Connection; offset: number }, 'relation'>;
+type SelectionChange = { id: string; selected: boolean };
 export type Selection = { cards: string[]; edges: string[] };
 export const noSelection: Selection = { cards: [], edges: [] };
 const minZoom = 0.05;
@@ -37,15 +39,14 @@ const Actions = createContext<CanvasActions | null>(null);
 
 const KnowledgeCard = memo(function KnowledgeCard({ id, data, selected }: NodeProps<CardNode>) {
   const actions = useContext(Actions)!;
-  const { card, mode } = data;
-  const kind = cardKinds[card.kind];
+  const { card, mode, kind } = data;
   // A body-only card has a derived heading in the collapsed modes.
   const showTitle = Boolean(card.title.trim()) || mode !== 'full';
   const body = mode === 'summary' ? cardSummary(card) : card.body;
   return <article className={`canvas-card${selected ? ' is-selected' : ''}`}
     aria-label={cardTitle(card)} data-display-mode={mode}>
     <div className="card-topline">
-      <span className="kind-pill" style={{ color: kind.color, background: kind.tint }}><i />{kind.label}</span>
+      <span className="kind-pill" style={{ background: kind.tint }}><i style={{ background: kind.color }} />{kind.label}</span>
       <button type="button" className="card-toggle nodrag nopan"
         title={mode === 'title' ? '全文を表示' : 'タイトルに折り畳む'}
         aria-label={mode === 'title' ? '全文を表示' : 'タイトルに折り畳む'}
@@ -134,6 +135,9 @@ const labels = {
 
 type Props = CanvasActions & {
   workspace: Workspace;
+  canvasId: string;
+  focusPlacementId?: string;
+  onFocused(): void;
   selection: Selection;
   disabled: boolean;
   select(selection: Selection): void;
@@ -144,15 +148,42 @@ type Props = CanvasActions & {
 };
 
 export const WorkspaceCanvas = memo(function WorkspaceCanvas(props: Props) {
-  const { workspace, selection, disabled, select, create, move, connect, edit, resize, selectEdge, showMode, onCloseLegend } = props;
+  const { workspace, canvasId, focusPlacementId, onFocused, selection, disabled, select, create, move, connect, edit, resize, selectEdge, showMode, onCloseLegend } = props;
   const flow = useReactFlow<CardNode, RelationEdge>();
+  const measured = useNodesInitialized();
   const [nodes, setNodes] = useState<CardNode[]>([]);
   const [edges, setEdges] = useState<RelationEdge[]>([]);
+  const appliedSelection = useRef(selection);
+  const pendingSelection = useRef({ cards: new Map<string, boolean>(), edges: new Map<string, boolean>() });
+  const selectionQueued = useRef(false);
+  const mounted = useRef(false);
   const actions = useMemo(() => ({ edit, resize, selectEdge, showMode }), [edit, resize, selectEdge, showMode]);
-  const canvas = workspace.canvases[0];
-  const cardIndex = useMemo(() => new Map(workspace.cards.map(card => [card.id, card])), [workspace.cards]);
-  const placements = useMemo(() => workspace.placements.filter(item => item.canvasId === canvas.id), [workspace.placements, canvas.id]);
-  const connections = useMemo(() => workspace.connections.filter(item => item.canvasId === canvas.id), [workspace.connections, canvas.id]);
+  const canvas = workspace.canvases.find(item => item.id === canvasId)!;
+  const kinds = useMemo(() => cardKindOptions(workspace.cardTypes), [workspace.cardTypes]);
+  const cardIndex = useMemo(() => new Map(workspace.cards.filter(card => !card.deletedAt).map(card => [card.id, card])), [workspace.cards]);
+  const placements = useMemo(() => workspace.placements.filter(item => item.canvasId === canvasId && cardIndex.has(item.cardId)),
+    [workspace.placements, canvasId, cardIndex]);
+  const connections = useMemo(() => {
+    const visible = new Set(placements.map(item => item.id));
+    return workspace.connections.filter(item => item.canvasId === canvasId && visible.has(item.fromPlacementId) && visible.has(item.toPlacementId));
+  }, [workspace.connections, canvasId, placements]);
+
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+
+  useLayoutEffect(() => { appliedSelection.current = selection; }, [selection]);
+
+  useEffect(() => {
+    if (!focusPlacementId || !measured || !flow.viewportInitialized) return;
+    const item = flow.getNode(focusPlacementId);
+    if (!item) return;
+    const { position, width = 320, measured: dimensions } = item;
+    void flow.setCenter(position.x + width / 2, position.y + (dimensions?.height ?? 80) / 2,
+      { zoom: Math.max(0.75, flow.getZoom()) });
+    onFocused();
+  }, [focusPlacementId, measured, flow, onFocused, nodes]);
 
   useLayoutEffect(() => {
     const selected = new Set(selection.cards);
@@ -160,14 +191,15 @@ export const WorkspaceCanvas = memo(function WorkspaceCanvas(props: Props) {
       const old = new Map(previous.map(node => [node.id, node]));
       return placements.map(item => {
         const card = cardIndex.get(item.cardId)!;
+        const kind = kinds.get(card.kind)!;
         const node = old.get(item.id);
         const isSelected = selected.has(item.id);
-        if (node?.data.card === card && node.data.mode === item.displayMode && node.selected === isSelected &&
+        if (node?.data.card === card && node.data.kind === kind && node.data.mode === item.displayMode && node.selected === isSelected &&
             node.position.x === item.x && node.position.y === item.y && node.width === item.width && node.zIndex === item.zOrder) return node;
-        return toNode(item, card, isSelected, node);
+        return toNode(item, card, kind, isSelected, node);
       });
     });
-  }, [cardIndex, placements, selection.cards]);
+  }, [cardIndex, kinds, placements, selection.cards]);
 
   useLayoutEffect(() => {
     const selected = new Set(selection.edges);
@@ -202,8 +234,27 @@ export const WorkspaceCanvas = memo(function WorkspaceCanvas(props: Props) {
     });
   }, [connections, placements, selection.edges]);
 
-  const selectChanged = useCallback(({ nodes, edges }: OnSelectionChangeParams<CardNode, RelationEdge>) => {
-    select({ cards: nodes.map(node => node.id), edges: edges.map(edge => edge.id) });
+  // Only user changes feed back to the app. React Flow can report a temporary empty
+  // selection when mounting a different canvas with a programmatically selected card.
+  const queueSelection = useCallback((part: keyof Selection, changes: SelectionChange[]) => {
+    if (!changes.length) return;
+    for (const { id, selected } of changes) pendingSelection.current[part].set(id, selected);
+    if (selectionQueued.current) return;
+    selectionQueued.current = true;
+    queueMicrotask(() => {
+      selectionQueued.current = false;
+      if (!mounted.current) return;
+      function apply(part: keyof Selection) {
+        const ids = new Set(appliedSelection.current[part]);
+        for (const [id, selected] of pendingSelection.current[part]) {
+          if (selected) ids.add(id);
+          else ids.delete(id);
+        }
+        pendingSelection.current[part].clear();
+        return [...ids];
+      }
+      select({ cards: apply('cards'), edges: apply('edges') });
+    });
   }, [select]);
 
   function paneDoubleClick(event: MouseEvent) {
@@ -222,10 +273,13 @@ export const WorkspaceCanvas = memo(function WorkspaceCanvas(props: Props) {
           for (const change of changes) {
             if (change.type === 'position' && change.dragging === false && change.position) settled.set(change.id, change.position);
           }
+          queueSelection('cards', changes.filter(change => change.type === 'select'));
           if (settled.size) move(settled);
         }}
-        onEdgesChange={changes => setEdges(current => applyEdgeChanges(changes, current))}
-        onSelectionChange={selectChanged}
+        onEdgesChange={changes => {
+          setEdges(current => applyEdgeChanges(changes, current));
+          queueSelection('edges', changes.filter(change => change.type === 'select'));
+        }}
         onNodeDoubleClick={(_, node) => edit(node.id)}
         connectionMode={ConnectionMode.Loose}
         onConnect={({ source, target, sourceHandle, targetHandle }) => connect(source, target, {
@@ -266,11 +320,12 @@ export const WorkspaceCanvas = memo(function WorkspaceCanvas(props: Props) {
   </section>;
 });
 
-function toNode(item: Placement, card: Card, selected: boolean, old?: CardNode): CardNode {
+function toNode(item: Placement, card: Card, kind: KindStyle, selected: boolean, old?: CardNode): CardNode {
   return {
     id: item.id, type: 'knowledge-card', position: { x: item.x, y: item.y }, width: item.width,
     measured: old?.measured, selected, zIndex: item.zOrder, ariaLabel: cardTitle(card),
-    data: old?.data.card === card && old.data.mode === item.displayMode ? old.data : { card, mode: item.displayMode },
+    data: old?.data.card === card && old.data.kind === kind && old.data.mode === item.displayMode
+      ? old.data : { card, mode: item.displayMode, kind },
   };
 }
 
