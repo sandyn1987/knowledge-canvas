@@ -11,7 +11,9 @@
 | 保存の試作 | Node.jsのSQLite 3.47.2とElectron内蔵のSQLite 3.54.1で、日本語をファイルに書いて別プロセスで再読込。 [Node.js 22.14のSQLite API](https://nodejs.org/download/release/v22.14.0/docs/api/sqlite.html) |
 | 採用したUI依存 | React 19.3.1、TypeScript 5.9.3、Vite 8.4.6、Zustand 5.1.1。React、Vite、React Flow、Zustand、Electron、React Markdown、remark-gfm、ZodはMIT。TypeScriptとPlaywrightはApache-2.0、LucideはISC。導入版はロックファイルで固定。 [Viteの動作要件](https://vite.dev/guide/) |
 
-カードや接続はTypeScriptのドメインモデルを正本とし、React Flowの選択・ドラッグ・寸法情報を表示層で扱う。カードの実体と配置を別IDにし、配置・カード・キャンバスの参照を検証する。線は画面上の左右に合わせて描画し、矢印の向きはデータの接続元と接続先に合わせる。
+カードや接続はTypeScriptのドメインモデルを正本とし、React Flowの選択・ドラッグ・寸法情報を表示層で扱う。カードの実体と配置を別IDにし、配置・カード・キャンバスの参照を検証する。接続点が保存されている線は指定された辺につなぎ、接続点が未指定の線は従来どおりカードの左右に合わせる。矢印の向きはデータの接続元と接続先に合わせる。 [React Flowの接続点](https://reactflow.dev/learn/customization/handles)
+
+接続点、ラベルの表示、凡例の表示は既存のSQLiteのJSONペイロードとバックアップに任意項目として保存する。従来のDBとJSONには、接続点の自動選択、ラベル表示、凡例非表示を適用する。
 
 Electronの描画プロセスは、許可した保存・退避操作をIPCで呼ぶ。SQLiteとファイルダイアログはメインプロセスが担当する。描画プロセスからのネットワーク要求を遮断し、HTTP/HTTPSのMarkdownリンクはクリック時に外部ブラウザーで開く。読込用JSONは形式・容量・参照を検証し、既存ファイルへのJSON上書きを防ぐ。
 
@@ -21,7 +23,7 @@ Ver.0.1の初期値はカード幅320 px、調整範囲160～1,200 px、ズー�
 
 ## Windowsでの受入結果
 
-型チェック、単体・永続化テスト4件、ViteとTypeScriptのビルド、WindowsのElectronでの操作テストが合格。テストには架空データと専用の保存ディレクトリを使用した。初期画面、カード、長文、ラベル、詳細パネルのキャプチャを目視確認した。
+型チェック、単体・永続化テスト5件、ViteとTypeScriptのビルド、WindowsのElectronでの操作テストが合格。上下の接続点、個別・一括でのラベル切り替え、凡例、Ctrl+Y、再起動後の復元を追加確認した。テストには架空データと専用の保存ディレクトリを使用した。初期画面、カード、長文、ラベル、凡例、詳細パネルのキャプチャを目視確認した。
 
 | ID | 判定 | 確認したこと |
 | --- | --- | --- |

@@ -98,6 +98,11 @@ function createWindow() {
   });
   mainWindow = window;
   const contents = window.webContents;
+  contents.on('before-input-event', (_event, input) => {
+    // Let the renderer or the focused text field handle the history shortcuts.
+    const historyKey = ['z', 'y'].includes(input.key.toLowerCase());
+    contents.setIgnoreMenuShortcuts((input.control || input.meta) && !input.alt && historyKey);
+  });
   contents.setWindowOpenHandler(() => ({ action: 'deny' }));
   contents.on('will-navigate', event => event.preventDefault());
   contents.on('will-attach-webview', event => event.preventDefault());

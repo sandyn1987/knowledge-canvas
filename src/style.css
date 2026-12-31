@@ -62,6 +62,14 @@ h1, h2, h3, h4, p, dl, dd { margin: 0; }
 .canvas-name svg { flex-shrink: 0; color: #7b897f; }
 .toolbar-actions { margin-left: auto; gap: 6px; }
 .toolbar-actions .primary-button { margin-right: 2px; }
+.labels-menu-trigger { anchor-name: --labels-menu-trigger; }
+.labels-menu {
+  position-anchor: --labels-menu-trigger; inset: auto; top: anchor(bottom); right: anchor(right);
+  margin: 6px 0 0; padding: 4px; border: 1px solid var(--line); border-radius: 8px;
+  background: var(--panel); box-shadow: 0 4px 12px #273b2c21;
+}
+.labels-menu .text-button { display: flex; width: 100%; justify-content: flex-start; }
+.legend-toggle[aria-pressed="true"] { color: var(--green-dark); background: var(--green-light); }
 .control-divider { width: 1px; height: 19px; margin: 0 3px; background: var(--line); flex: 0 0 auto; }
 .show-panel { margin-left: -14px; }
 
@@ -137,6 +145,19 @@ h1, h2, h3, h4, p, dl, dd { margin: 0; }
 }
 .canvas-controls .icon-button { width: 32px; min-height: 31px; }
 .zoom-value { min-width: 52px; padding: 0 4px; min-height: 31px; font-variant-numeric: tabular-nums; }
+.relation-legend {
+  position: absolute; z-index: 6; bottom: 18px; left: 20px; min-width: 174px;
+  border: 1px solid #d1dbd0; border-radius: 9px; background: var(--panel);
+  box-shadow: 0 3px 10px #273b2c12; padding: 6px 10px 10px;
+}
+.relation-legend header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.relation-legend h2 { font-size: 12px; }
+.relation-legend .icon-button { width: 28px; min-height: 27px; margin-right: -4px; }
+.relation-legend ul { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.relation-legend li {
+  display: grid; align-items: center; grid-template-columns: 44px 1fr auto; gap: 7px; font-size: 11px;
+}
+.relation-legend li span { color: var(--muted); }
 
 .details-panel {
   flex: 0 0 306px; min-width: 0; display: flex; flex-direction: column;
@@ -171,6 +192,8 @@ kbd {
 .selected-card-info p { font-weight: 600; overflow-wrap: anywhere; }
 .edit-action { justify-self: start; }
 .field { display: grid; gap: 6px; min-width: 0; }
+.checkbox-field { display: flex; align-items: center; gap: 6px; font-size: 12px; color: #42564b; }
+.checkbox-field input { margin: 0; accent-color: var(--green); }
 .field-label { font-weight: 650; font-size: 12px; color: #42564b; }
 .field input, .field select, .field textarea {
   width: 100%; min-width: 0; min-height: 35px; color: var(--ink);

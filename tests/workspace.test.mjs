@@ -8,6 +8,7 @@ import { readBackup, writeBackup } from '../desktop-dist/desktop/backup.js';
 import { createWorkspace, validateWorkspace } from '../desktop-dist/src/domain/model.js';
 import {
   addCard, addConnection, changePlacements, deleteSelection, editCard, editConnection, emptyCard, setDisplayMode,
+  setConnectionLabelsVisible, setRelationLegendVisible,
 } from '../desktop-dist/src/domain/operations.js';
 
 const uid = () => crypto.randomUUID();
@@ -83,10 +84,34 @@ test('SQLite reopens with Japanese data, independent references and unchanged re
   }
 });
 
+test('connection sides reverse with their endpoints and individual and batch label visibility preserve labels', () => {
+  const { workspace, first, second, edge } = example();
+  const canvas = workspace.canvases[0].id;
+  const vertical = uid();
+  const connected = addConnection(workspace, vertical, first, second, { fromSide: 'bottom', toSide: 'top' });
+  const fields = { relationTypeId: 'causal', direction: 'forward', label: '検証用', description: '' };
+  const reversed = editConnection(connected, vertical, fields, true);
+  assert.deepEqual(reversed.connections[1], {
+    id: vertical, canvasId: canvas, fromPlacementId: second, toPlacementId: first, fromSide: 'top', toSide: 'bottom', ...fields,
+  });
+  assert.equal(setConnectionLabelsVisible(reversed, canvas, true), reversed);
+  const oneHidden = setConnectionLabelsVisible(reversed, canvas, false, vertical);
+  assert.equal(oneHidden.connections[0], workspace.connections[0]);
+  assert.equal(oneHidden.connections[1].labelVisible, false);
+  const hidden = setConnectionLabelsVisible(oneHidden, canvas, false);
+  assert.deepEqual(hidden.connections.map(item => [item.id, item.labelVisible]), [[edge, false], [vertical, false]]);
+  const shown = setConnectionLabelsVisible(hidden, canvas, true);
+  assert.deepEqual(shown.connections.map(item => [item.label, item.labelVisible]), [['', true], ['検証用', true]]);
+});
+
 test('backup round-trips IDs, relations and Markdown without replacing an existing file or importing invalid data', async t => {
   const folder = await temp(t);
   const file = join(folder, '日本語の退避.knowledge-canvas.json');
-  const { workspace, first } = example();
+  const { workspace: legacy, first, second } = example();
+  const canvas = legacy.canvases[0].id;
+  const top = uid();
+  let workspace = addConnection(legacy, top, first, second, { fromSide: 'bottom', toSide: 'top' });
+  workspace = setRelationLegendVisible(setConnectionLabelsVisible(workspace, canvas, false, top), canvas, true);
   await writeBackup(file, workspace);
   assert.deepEqual(await readBackup(file), workspace);
   await assert.rejects(() => writeBackup(file, createWorkspace()), /同名のファイル/);

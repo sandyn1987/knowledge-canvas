@@ -34,12 +34,12 @@ PC画面は左右パネルを折り畳める3ペイン。中央を最大限広�
 | エンティティ | 主な項目 |
 |---|---|
 | Workspace | id, name, schemaVersion, createdAt, updatedAt |
-| Canvas | id, name, description, purpose, folderId?, createdAt, updatedAt |
+| Canvas | id, name, description, purpose, folderId?, showRelationLegend?, createdAt, updatedAt |
 | CanvasFolder | id, name, parentId?, sortOrder |
 | Card | id, title?, body, summary?, cardTypeId, createdAt, updatedAt, deletedAt? |
 | CardType | id, name, style（色等）, sortOrder, isBuiltIn |
 | Placement | id, canvasId, cardId, x, y, width, displayMode, groupId?, zOrder |
-| Connection | id, canvasId, fromPlacementId, toPlacementId, relationTypeId, direction, label?, description?, styleOverrides? |
+| Connection | id, canvasId, fromPlacementId, toPlacementId, fromSide?, toSide?, relationTypeId, direction, label?, labelVisible?, description?, styleOverrides? |
 | RelationType | id, name, category, defaultDirection, defaultStyle |
 | Group | id, canvasId, parentGroupId?, name, description?, title/summary?, collapsed, bounds（折り畳み表示位置等を含む）, structureId? |
 | Structure | id, canvasId, groupId（1対1）, templateType, memberRoles・順序・比較軸等, connectionIds, revision |
@@ -103,12 +103,12 @@ PC画面は左右パネルを折り畳める3ペイン。中央を最大限広�
 | 一括移動 | 複数選択状態でドラッグ |
 | 横幅変更 | 端のリサイズハンドル |
 | 折り畳み | カードの明示ボタン |
-| 接続 | 接続点から他カードへドラッグ |
+| 接続 | カードの上下左右の接続点から、他カードの接続点へドラッグ |
 | パン | Space+ドラッグなど |
 | ズーム | Ctrl+ホイールなど、UIボタンも用意 |
 | 全体表示 | カード全体の範囲を表示 |
 | 削除 | Delete、影響範囲に応じ確認 |
-| Undo/Redo | Ctrl+Z、Ctrl+Shift+Z（編集中はテキスト編集を優先） |
+| Undo/Redo | Ctrl+Z、Ctrl+Y（編集中はテキスト編集を優先） |
 
 操作割当は試作時に競合・アクセシビリティを確認。主要操作をツールバーやメニューからも実行できること。
 
@@ -129,6 +129,8 @@ PC画面は左右パネルを折り畳める3ペイン。中央を最大限広�
 接続元と接続先、方向（なし・片方向・双方向・対立表現）、関係種別、短いラベル、詳細説明、線のスタイル（色・太さ・実線/破線・経路タイプ）を持つ。未分類の接続を先に作り、後から意味をつけられる。種別を選ぶとデフォルトの方向・スタイルを適用するが、手動で変更可能。方向を反転する場合はデータの元・先と見た目を整合させる。
 
 端点はカードのリサイズ・移動・折り畳みで追従する。ラベルは線に沿って表示し、編集時は詳細パネルでも読める。同じ配置間の複数種別の接続は許容（重複表示は視認性に考慮）。自ループは初期対象外。
+
+ドラッグで選んだ接続点は再起動時に復元する。端点が未指定の接続では左右の辺を自動で選ぶ。ラベルは右詳細パネルで個別に、上部の「ラベル」でキャンバス全体を一括で表示・非表示にできる。上部の「凡例」で関係種別ごとの標準の線と方向を左下に表示・非表示にできる。
 
 | カテゴリ | 関係例 | 表示方向候補（意味は関係種別に保持） |
 |---|---|---|

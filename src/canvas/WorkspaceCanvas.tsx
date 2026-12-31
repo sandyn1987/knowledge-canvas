@@ -1,23 +1,31 @@
 import {
-  BaseEdge, EdgeLabelRenderer, Handle, MarkerType, NodeResizeControl, Position, ReactFlow, SelectionMode,
+  BaseEdge, ConnectionMode, EdgeLabelRenderer, Handle, MarkerType, NodeResizeControl, Position, ReactFlow, SelectionMode,
   applyEdgeChanges, applyNodeChanges, getBezierPath, useOnViewportChange, useReactFlow,
   type Edge, type EdgeProps, type Node, type NodeProps, type OnSelectionChangeParams, type XYPosition,
 } from '@xyflow/react';
 import { ChevronsUpDown, Expand, Minus, Plus, RectangleHorizontal } from 'lucide-react';
 import { createContext, memo, useCallback, useContext, useLayoutEffect, useMemo, useState, type MouseEvent } from 'react';
 import {
-  MAX_WIDTH, MIN_WIDTH, cardKinds, cardSummary, cardTitle, relationTypes,
-  type Card, type Connection, type DisplayMode, type Placement, type Workspace,
+  MAX_WIDTH, MIN_WIDTH, cardKinds, cardSummary, cardTitle, connectionSides, relationTypes,
+  type Card, type Connection, type ConnectionSide, type ConnectionSides, type DisplayMode, type Placement, type Workspace,
 } from '../domain/model';
 import { CardMarkdown } from '../ui/Markdown';
 import { EmptyIllustration } from '../ui/Icons';
+import { RelationLegend } from '../ui/ConnectionDisplay';
 
 type CardNode = Node<{ card: Card; mode: DisplayMode }, 'knowledge-card'>;
-type RelationEdge = Edge<{ connection: Connection; offset: number; reversed: boolean }, 'relation'>;
+type RelationEdge = Edge<{ connection: Connection; offset: number }, 'relation'>;
 export type Selection = { cards: string[]; edges: string[] };
 export const noSelection: Selection = { cards: [], edges: [] };
 const minZoom = 0.05;
 const maxZoom = 3;
+
+const handlePositions = { left: Position.Left, right: Position.Right, top: Position.Top, bottom: Position.Bottom };
+const handleLabels = { left: '左の接続点', right: '右の接続点', top: '上の接続点', bottom: '下の接続点' };
+const handleVectors = {
+  [Position.Left]: { x: -1, y: 0 }, [Position.Right]: { x: 1, y: 0 },
+  [Position.Top]: { x: 0, y: -1 }, [Position.Bottom]: { x: 0, y: 1 },
+};
 
 type CanvasActions = {
   edit(id: string): void;
@@ -48,8 +56,8 @@ const KnowledgeCard = memo(function KnowledgeCard({ id, data, selected }: NodePr
     </div>
     {showTitle && <h3>{cardTitle(card)}</h3>}
     {mode !== 'title' && body && <CardMarkdown body={body} />}
-    <Handle id="in" type="target" position={Position.Left} title="接続先" aria-label="接続先" />
-    <Handle id="out" type="source" position={Position.Right} title="接続元" aria-label="接続元" />
+    {connectionSides.map(side => <Handle key={side} id={side} type="source" position={handlePositions[side]}
+      title={handleLabels[side]} aria-label={handleLabels[side]} />)}
     {selected && <NodeResizeControl className="width-grip" position="bottom-right" resizeDirection="horizontal"
       minWidth={MIN_WIDTH} maxWidth={MAX_WIDTH} onResizeEnd={(_, size) => actions.resize(id, size.width)}>
       <span title="ドラッグで横幅を変更" />
@@ -63,19 +71,14 @@ const RelationLine = memo(function RelationLine({
   const actions = useContext(Actions)!;
   if (!data) return null;
   const { connection, offset } = data;
-  const [curve, centerX, centerY] = getBezierPath({ sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition });
-  const straight = connection.styleOverrides?.route === 'straight' && !offset;
-  const arm = Math.max(42, Math.abs(targetX - sourceX) * 0.42);
-  const path = straight ? `M ${sourceX},${sourceY} L ${targetX},${targetY}` :
-    offset ? `M ${sourceX},${sourceY} C ${sourceX + arm},${sourceY + offset} ${targetX - arm},${targetY + offset} ${targetX},${targetY}` : curve;
-  const labelX = straight || offset ? (sourceX + targetX) / 2 : centerX;
-  const labelY = offset ? (sourceY + targetY) / 2 + offset * 0.75 : straight ? (sourceY + targetY) / 2 : centerY;
+  const [path, labelX, labelY] = relationPath({ sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition },
+    offset, connection.styleOverrides?.route === 'straight');
   const label = connection.label.trim() || (connection.relationTypeId === 'unclassified' ? '' : relationTypes[connection.relationTypeId].label);
   const opposing = connection.direction === 'opposing';
   return <>
     <BaseEdge id={id} path={path} style={style} markerStart={opposing ? 'url(#opposing-start)' : markerStart}
       markerEnd={opposing ? 'url(#opposing-end)' : markerEnd} interactionWidth={20} />
-    {(label || opposing) && <EdgeLabelRenderer>
+    {connection.labelVisible !== false && (label || opposing) && <EdgeLabelRenderer>
       <button type="button" className={`edge-label nodrag nopan${selected ? ' is-selected' : ''}`}
         title={label || '対立'} aria-label={label || '対立'}
         style={{ transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY}px)` }}
@@ -85,6 +88,38 @@ const RelationLine = memo(function RelationLine({
     </EdgeLabelRenderer>}
   </>;
 });
+
+function relationPath(points: Required<Pick<Parameters<typeof getBezierPath>[0],
+  'sourceX' | 'sourceY' | 'targetX' | 'targetY' | 'sourcePosition' | 'targetPosition'>>,
+  offset: number, straight: boolean): [string, number, number] {
+  const { sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition } = points;
+  const middleX = (sourceX + targetX) / 2;
+  const middleY = (sourceY + targetY) / 2;
+  if (!offset) {
+    if (straight) return [`M ${sourceX},${sourceY} L ${targetX},${targetY}`, middleX, middleY];
+    const [path, labelX, labelY] = getBezierPath(points);
+    return [path, labelX, labelY];
+  }
+
+  const dx = targetX - sourceX;
+  const dy = targetY - sourceY;
+  const distance = Math.hypot(dx, dy);
+  const direction = (Math.abs(dx) >= Math.abs(dy) ? dx : dy) < 0 ? -1 : 1;
+  const bendX = distance ? -dy / distance * offset * direction : 0;
+  const bendY = distance ? dx / distance * offset * direction : offset;
+  const arm = Math.max(42, distance * 0.42);
+  const sourceVector = handleVectors[sourcePosition];
+  const targetVector = handleVectors[targetPosition];
+  const startX = sourceX + arm * sourceVector.x + bendX;
+  const startY = sourceY + arm * sourceVector.y + bendY;
+  const endX = targetX + arm * targetVector.x + bendX;
+  const endY = targetY + arm * targetVector.y + bendY;
+  return [
+    `M ${sourceX},${sourceY} C ${startX},${startY} ${endX},${endY} ${targetX},${targetY}`,
+    (sourceX + 3 * startX + 3 * endX + targetX) / 8,
+    (sourceY + 3 * startY + 3 * endY + targetY) / 8,
+  ];
+}
 
 const nodeTypes = { 'knowledge-card': KnowledgeCard };
 const edgeTypes = { relation: RelationLine };
@@ -104,11 +139,12 @@ type Props = CanvasActions & {
   select(selection: Selection): void;
   create(position?: XYPosition): void;
   move(positions: ReadonlyMap<string, XYPosition>): void;
-  connect(source: string, target: string): void;
+  connect(source: string, target: string, sides?: ConnectionSides): void;
+  onCloseLegend(): void;
 };
 
 export const WorkspaceCanvas = memo(function WorkspaceCanvas(props: Props) {
-  const { workspace, selection, disabled, select, create, move, connect, edit, resize, selectEdge, showMode } = props;
+  const { workspace, selection, disabled, select, create, move, connect, edit, resize, selectEdge, showMode, onCloseLegend } = props;
   const flow = useReactFlow<CardNode, RelationEdge>();
   const [nodes, setNodes] = useState<CardNode[]>([]);
   const [edges, setEdges] = useState<RelationEdge[]>([]);
@@ -136,9 +172,15 @@ export const WorkspaceCanvas = memo(function WorkspaceCanvas(props: Props) {
   useLayoutEffect(() => {
     const selected = new Set(selection.edges);
     const centers = new Map(placements.map(item => [item.id, item.x + item.width / 2]));
+    const routes = connections.map(edge => {
+      const sourceOnRight = (centers.get(edge.fromPlacementId) ?? 0) > (centers.get(edge.toPlacementId) ?? 0);
+      const fromSide = edge.fromSide ?? (sourceOnRight ? 'left' : 'right');
+      const toSide = edge.toSide ?? (sourceOnRight ? 'right' : 'left');
+      return { edge, fromSide, toSide };
+    });
     const groups = new Map<string, Connection[]>();
-    for (const edge of connections) {
-      const key = [edge.fromPlacementId, edge.toPlacementId].sort().join(':');
+    for (const { edge, fromSide, toSide } of routes) {
+      const key = [`${edge.fromPlacementId}:${fromSide}`, `${edge.toPlacementId}:${toSide}`].sort().join('/');
       const group = groups.get(key) ?? [];
       group.push(edge);
       groups.set(key, group);
@@ -149,14 +191,13 @@ export const WorkspaceCanvas = memo(function WorkspaceCanvas(props: Props) {
     }
     setEdges(previous => {
       const old = new Map(previous.map(edge => [edge.id, edge]));
-      return connections.map(edge => {
+      return routes.map(({ edge, fromSide, toSide }) => {
         const offset = offsets.get(edge.id) ?? 0;
         const existing = old.get(edge.id);
         const isSelected = selected.has(edge.id);
-        const reversed = (centers.get(edge.fromPlacementId) ?? 0) > (centers.get(edge.toPlacementId) ?? 0);
         return existing?.data?.connection === edge && existing.data.offset === offset &&
-          existing.data.reversed === reversed && existing.selected === isSelected
-          ? existing : toEdge(edge, offset, isSelected, reversed);
+          existing.sourceHandle === fromSide && existing.targetHandle === toSide && existing.selected === isSelected
+          ? existing : toEdge(edge, offset, isSelected, fromSide, toSide);
       });
     });
   }, [connections, placements, selection.edges]);
@@ -186,7 +227,11 @@ export const WorkspaceCanvas = memo(function WorkspaceCanvas(props: Props) {
         onEdgesChange={changes => setEdges(current => applyEdgeChanges(changes, current))}
         onSelectionChange={selectChanged}
         onNodeDoubleClick={(_, node) => edit(node.id)}
-        onConnect={({ source, target }) => connect(source, target)}
+        connectionMode={ConnectionMode.Loose}
+        onConnect={({ source, target, sourceHandle, targetHandle }) => connect(source, target, {
+          fromSide: connectionSides.find(side => side === sourceHandle),
+          toSide: connectionSides.find(side => side === targetHandle),
+        })}
         isValidConnection={edge => edge.source !== edge.target}
         onContextMenu={event => event.preventDefault()}
         nodeDragThreshold={3} panOnDrag={[1, 2]} panActivationKeyCode="Space"
@@ -216,6 +261,7 @@ export const WorkspaceCanvas = memo(function WorkspaceCanvas(props: Props) {
       <button type="button" className="primary-button" onClick={() => create()} disabled={disabled}><Plus size={17} /> カードを追加</button>
       <span className="empty-hint">空白をダブルクリックしても追加できます</span>
     </div>}
+    {canvas.showRelationLegend && <RelationLegend onClose={onCloseLegend} />}
     <CanvasControls hasCards={placements.length > 0} />
   </section>;
 });
@@ -228,19 +274,18 @@ function toNode(item: Placement, card: Card, selected: boolean, old?: CardNode):
   };
 }
 
-function toEdge(edge: Connection, offset: number, selected: boolean, reversed: boolean): RelationEdge {
+function toEdge(edge: Connection, offset: number, selected: boolean, fromSide: ConnectionSide, toSide: ConnectionSide): RelationEdge {
   const relation = relationTypes[edge.relationTypeId];
   const color = edge.styleOverrides?.color ?? relation.color;
   const marker = { type: MarkerType.ArrowClosed, color, width: 16, height: 16 };
   return {
-    id: edge.id, type: 'relation', source: reversed ? edge.toPlacementId : edge.fromPlacementId,
-    target: reversed ? edge.fromPlacementId : edge.toPlacementId,
-    sourceHandle: 'out', targetHandle: 'in', selected, ariaLabel: edge.label || relation.label,
-    markerStart: edge.direction === 'both' || (reversed && edge.direction === 'forward') ? marker : undefined,
-    markerEnd: edge.direction === 'both' || (!reversed && edge.direction === 'forward') ? marker : undefined,
+    id: edge.id, type: 'relation', source: edge.fromPlacementId, target: edge.toPlacementId,
+    sourceHandle: fromSide, targetHandle: toSide, selected, ariaLabel: edge.label || relation.label,
+    markerStart: edge.direction === 'both' ? marker : undefined,
+    markerEnd: edge.direction === 'both' || edge.direction === 'forward' ? marker : undefined,
     style: { stroke: color, strokeWidth: edge.styleOverrides?.width ?? (selected ? 2.6 : 1.7),
       strokeDasharray: (edge.styleOverrides?.dashed ?? relation.dashed) ? '6 5' : undefined },
-    data: { connection: edge, offset, reversed },
+    data: { connection: edge, offset },
   };
 }
 

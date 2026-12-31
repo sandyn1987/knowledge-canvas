@@ -6,15 +6,16 @@ import {
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useStore } from 'zustand';
 import { noSelection, WorkspaceCanvas, type Selection } from './canvas/WorkspaceCanvas';
-import { cardTitle, type CardFields, type Connection, type ConnectionFields, type DisplayMode, type Workspace } from './domain/model';
+import { cardTitle, type CardFields, type Connection, type ConnectionFields, type ConnectionSides, type DisplayMode, type Workspace } from './domain/model';
 import {
   addCard, addConnection, changePlacements, deleteSelection, deletionImpact, editCard, editConnection,
-  emptyCard, hasCardContent, setDisplayMode,
+  emptyCard, hasCardContent, setConnectionLabelsVisible, setDisplayMode, setRelationLegendVisible,
 } from './domain/operations';
 import { commit, desktop, errorMessage, flushSave, loadWorkspace, redo, restoreWorkspace, session, undo } from './persistence/session';
 import { CardDetails, CardEditor, ConnectionEditor, DetailsPanel, MultipleDetails, NoDetails } from './ui/DetailsPanel';
 import { Dialog } from './ui/Dialog';
 import { CanvasMark } from './ui/Icons';
+import { LabelVisibilityMenu, LegendToggle } from './ui/ConnectionDisplay';
 
 type CardDraft = {
   type: 'card'; id: string; placementId: string; position: XYPosition; key: string; fields: CardFields;
@@ -166,12 +167,18 @@ function CanvasApp() {
     commit(state => changePlacements(state, positions));
   }, [flushDraft]);
 
-  const connect = useCallback((from: string, to: string) => {
+  const connect = useCallback((from: string, to: string, sides?: ConnectionSides) => {
     if (!flushDraft(true) || from === to) return;
     const id = crypto.randomUUID();
-    commit(state => addConnection(state, id, from, to));
+    commit(state => addConnection(state, id, from, to, sides));
     if (session.getState().workspace?.connections.some(edge => edge.id === id)) selectEdge(id);
   }, [flushDraft, selectEdge]);
+
+  const showLegend = useCallback((visible: boolean) => {
+    commit(state => setRelationLegendVisible(state, state.canvases[0].id, visible));
+  }, []);
+
+  const closeLegend = useCallback(() => showLegend(false), [showLegend]);
 
   const remove = useCallback(() => {
     if (!flushDraft(true)) return;
@@ -211,9 +218,9 @@ function CanvasApp() {
       }
       const target = event.target;
       if (target instanceof Element && target.closest('input, textarea, select, [contenteditable="true"]')) return;
-      if (control && (key === 'z' || key === 'y')) {
+      if (control && !event.shiftKey && !event.altKey && (key === 'z' || key === 'y')) {
         event.preventDefault();
-        travelHistory(key === 'y' || event.shiftKey);
+        travelHistory(key === 'y');
       } else if (key === 'delete') {
         event.preventDefault(); remove();
       } else if (key === 'escape') {
@@ -286,6 +293,7 @@ function CanvasApp() {
   }
 
   const activeCanvas = workspace?.canvases[0];
+  const connectionCount = workspace?.connections.filter(item => item.canvasId === activeCanvas?.id).length ?? 0;
   const placement = selection.cards.length === 1 ? workspace?.placements.find(item => item.id === selection.cards[0]) : undefined;
   const card = placement && workspace?.cards.find(item => item.id === placement.cardId);
   const edge = selection.edges.length === 1 ? workspace?.connections.find(item => item.id === selection.edges[0]) : undefined;
@@ -302,6 +310,11 @@ function CanvasApp() {
   function modeForSelection(mode: DisplayMode) {
     flushDraft();
     commit(state => setDisplayMode(state, selection.cards, mode));
+  }
+
+  function showLabels(visible: boolean, edgeId?: string) {
+    flushDraft();
+    commit(state => setConnectionLabelsVisible(state, state.canvases[0].id, visible, edgeId));
   }
 
   function onEdgeFields(edge: Connection, fields: ConnectionFields, immediate?: boolean) {
@@ -351,10 +364,13 @@ function CanvasApp() {
         <button type="button" className="primary-button" disabled={!workspace || busy} onClick={() => create()}><Plus size={17} />カードを追加</button>
         <button type="button" className="secondary-button" disabled={!canConnect || busy}
           title="カードを2枚選んで接続" onClick={() => connect(selection.cards[0], selection.cards[1])}><Link2 size={16} />接続</button>
+        <LabelVisibilityMenu disabled={!connectionCount || busy} onChange={showLabels} />
+        <LegendToggle visible={activeCanvas?.showRelationLegend ?? false} disabled={!activeCanvas || busy}
+          onToggle={() => showLegend(!activeCanvas?.showRelationLegend)} />
         <span className="control-divider" />
         <button type="button" className="icon-button" aria-label="元に戻す" title="元に戻す (Ctrl+Z)" disabled={!past.length || busy}
           onClick={() => travelHistory(false)}><Undo2 size={18} /></button>
-        <button type="button" className="icon-button" aria-label="やり直す" title="やり直す (Ctrl+Shift+Z)" disabled={!future.length || busy}
+        <button type="button" className="icon-button" aria-label="やり直す" title="やり直す (Ctrl+Y)" disabled={!future.length || busy}
           onClick={() => travelHistory(true)}><Redo2 size={18} /></button>
         <button type="button" className="icon-button delete-button" aria-label="選択項目を削除" title="選択項目を削除 (Delete)"
           disabled={(!selection.cards.length && !selection.edges.length) || busy} onClick={remove}><Trash2 size={17} /></button>
@@ -375,7 +391,7 @@ function CanvasApp() {
     <main className="main-layout">
       {workspace ? <WorkspaceCanvas workspace={workspace} selection={selection} disabled={busy}
         select={select} create={create} move={move} connect={connect} edit={edit}
-        showMode={showMode} resize={resize} selectEdge={selectEdge} />
+        showMode={showMode} resize={resize} selectEdge={selectEdge} onCloseLegend={closeLegend} />
         : <section className="canvas-area loading-state">{status === 'loading' && <><LoaderCircle className="spinning" />読み込み中</>}</section>}
       {panel && <DetailsPanel onClose={() => { if (flushDraft(true)) setPanel(false); }} onBlur={() => { flushDraft(); }}>
         {cardDraft ? <CardEditor key={cardDraft.key} draft={cardDraft.fields} isNew={!draftCard} onComposing={onComposing}
@@ -388,6 +404,7 @@ function CanvasApp() {
               ? <ConnectionEditor key={edge.id} edge={edge} fields={edgeDraft?.id === edge.id ? edgeDraft.fields : edgeFields(edge)}
                 from={nameForPlacement(edge.fromPlacementId)} to={nameForPlacement(edge.toPlacementId)}
                 onChange={(fields, immediate) => onEdgeFields(edge, fields, immediate)} onComposing={onComposing}
+                onLabelVisibility={visible => showLabels(visible, edge.id)}
                 onReverse={() => {
                   if (flushDraft(true)) commit(state => {
                     const current = state.connections.find(item => item.id === edge.id);
@@ -408,7 +425,7 @@ function CanvasApp() {
       <div>
         <span>{workspace?.placements.filter(item => item.canvasId === activeCanvas?.id).length ?? 0} 枚のカード</span>
         <span className="status-separator" />
-        <span>{workspace?.connections.filter(item => item.canvasId === activeCanvas?.id).length ?? 0} 本の接続</span>
+        <span>{connectionCount} 本の接続</span>
         {(selection.cards.length + selection.edges.length > 0) &&
           <span className="selected-count">{selection.cards.length + selection.edges.length} 件を選択中</span>}
       </div>
@@ -463,11 +480,13 @@ function CanvasApp() {
       <dl className="help-list">
         <div><dt>カードを追加</dt><dd>空白をダブルクリック、または <kbd>N</kbd></dd></div>
         <div><dt>カードを編集</dt><dd>カードをダブルクリック、または <kbd>F2</kbd></dd></div>
-        <div><dt>接続</dt><dd>右の接続点から別カードの左の接続点へドラッグ</dd></div>
+        <div><dt>接続</dt><dd>上下左右の接続点から別カードの接続点へドラッグ</dd></div>
+        <div><dt>接続ラベル</dt><dd>詳細で個別表示、上部の「ラベル」で一括表示</dd></div>
+        <div><dt>関係の凡例</dt><dd>上部の「凡例」で表示・非表示</dd></div>
         <div><dt>複数選択</dt><dd><kbd>Shift</kbd> + クリック、または空白から範囲選択</dd></div>
         <div><dt>パンとズーム</dt><dd><kbd>Space</kbd> + ドラッグ、<kbd>Ctrl</kbd> + ホイール</dd></div>
         <div><dt>元に戻す</dt><dd><kbd>Ctrl</kbd> + <kbd>Z</kbd></dd></div>
-        <div><dt>やり直す</dt><dd><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>Z</kbd></dd></div>
+        <div><dt>やり直す</dt><dd><kbd>Ctrl</kbd> + <kbd>Y</kbd></dd></div>
         <div><dt>全体表示</dt><dd><kbd>Shift</kbd> + <kbd>F</kbd></dd></div>
       </dl>
     </Dialog>}

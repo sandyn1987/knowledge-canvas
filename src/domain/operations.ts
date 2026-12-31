@@ -1,5 +1,5 @@
 import {
-  DEFAULT_WIDTH, MAX_WIDTH, MIN_WIDTH, type Card, type CardFields, type Connection, type ConnectionFields,
+  DEFAULT_WIDTH, MAX_WIDTH, MIN_WIDTH, type Card, type CardFields, type Connection, type ConnectionFields, type ConnectionSides,
   type DisplayMode, type Placement, type Workspace,
 } from './model.js';
 
@@ -55,13 +55,13 @@ export function setDisplayMode(workspace: Workspace, ids: string[], displayMode:
 }
 
 export function addConnection(workspace: Workspace, id: string, fromPlacementId: string,
-  toPlacementId: string): Workspace {
+  toPlacementId: string, sides?: ConnectionSides): Workspace {
   const from = workspace.placements.find(item => item.id === fromPlacementId);
   const to = workspace.placements.find(item => item.id === toPlacementId);
   if (!from || !to || from.id === to.id || from.canvasId !== to.canvasId ||
       workspace.connections.some(item => item.id === id)) return workspace;
   const edge: Connection = {
-    id, canvasId: from.canvasId, fromPlacementId, toPlacementId,
+    id, canvasId: from.canvasId, fromPlacementId, toPlacementId, ...sides,
     relationTypeId: 'unclassified', direction: 'none', label: '', description: '',
   };
   return { ...workspace, connections: [...workspace.connections, edge] };
@@ -72,8 +72,29 @@ export function editConnection(workspace: Workspace, id: string, fields: Connect
   if (!original || (!reverse &&
       (Object.keys(fields) as (keyof ConnectionFields)[]).every(key => fields[key] === original[key]))) return workspace;
   const edge = { ...original, ...fields };
-  if (reverse) [edge.fromPlacementId, edge.toPlacementId] = [edge.toPlacementId, edge.fromPlacementId];
+  if (reverse) {
+    [edge.fromPlacementId, edge.toPlacementId] = [edge.toPlacementId, edge.fromPlacementId];
+    if (edge.fromSide || edge.toSide) [edge.fromSide, edge.toSide] = [edge.toSide, edge.fromSide];
+  }
   return { ...workspace, connections: workspace.connections.map(item => item.id === id ? edge : item) };
+}
+
+export function setConnectionLabelsVisible(workspace: Workspace, canvasId: string, visible: boolean, edgeId?: string): Workspace {
+  let changed = false;
+  const connections = workspace.connections.map(edge => {
+    if (edge.canvasId !== canvasId || (edgeId && edge.id !== edgeId) || (edge.labelVisible ?? true) === visible) return edge;
+    changed = true;
+    return { ...edge, labelVisible: visible };
+  });
+  return changed ? { ...workspace, connections } : workspace;
+}
+
+export function setRelationLegendVisible(workspace: Workspace, canvasId: string, visible: boolean): Workspace {
+  const canvas = workspace.canvases.find(item => item.id === canvasId);
+  if (!canvas || (canvas.showRelationLegend ?? false) === visible) return workspace;
+  return {
+    ...workspace, canvases: workspace.canvases.map(item => item.id === canvasId ? { ...item, showRelationLegend: visible } : item),
+  };
 }
 
 export function deletionImpact(workspace: Workspace, placementIds: string[], edgeIds: string[]) {

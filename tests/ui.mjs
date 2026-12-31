@@ -96,7 +96,9 @@ try {
   assert(deltas[0][0] < -100 && deltas[0][1] < -100);
   await button(page, '元に戻す').click();
   assert.deepEqual([await position(a), await position(b)], before);
-  await button(page, 'やり直す').click();
+  await page.keyboard.press('Control+Shift+z');
+  assert.deepEqual([await position(a), await position(b)], before);
+  await page.keyboard.press('Control+y');
   assert.deepEqual([await position(a), await position(b)], after);
 
   const pane = await page.getByRole('region', { name: 'キャンバス' }).boundingBox();
@@ -130,6 +132,9 @@ try {
   await page.keyboard.press('Control+z');
   const undoneText = await editBody.inputValue();
   assert(undoneText.startsWith(originalBody) && undoneText.length < withTyping.length);
+  assert.equal(await cardNodes(page).count(), 2);
+  await page.keyboard.press('Control+y');
+  assert.equal(await editBody.inputValue(), withTyping);
   assert.equal(await cardNodes(page).count(), 2);
   await editBody.fill(originalBody);
   await cardEditor(page).click();
@@ -207,6 +212,48 @@ try {
   await edgePath(page).waitFor();
   await saved(page);
 
+  const firstCard = cardNodes(page).nth(0);
+  const secondCard = cardNodes(page).nth(1);
+  const bottom = secondCard.locator('[data-handleid="bottom"]');
+  const top = firstCard.locator('[data-handleid="top"]');
+  await drag(page, center(await bottom.boundingBox()), center(await top.boundingBox()));
+  await edgePath(page).nth(1).waitFor();
+  await details(page).getByLabel('関係の種類', { exact: true }).selectOption('contrast');
+  const labels = page.locator('.edge-label');
+  await labels.filter({ hasText: '対比' }).waitFor();
+  const labelToggle = details(page).getByRole('checkbox', { name: 'ラベルを表示' });
+  await labelToggle.uncheck();
+  assert.deepEqual(await labels.allTextContents(), ['問いを作るきっかけ']);
+  assert.equal(await edgePath(page).count(), 2);
+
+  await button(page, 'ラベル').click();
+  await button(page, 'すべて非表示').click();
+  assert.equal(await labels.count(), 0);
+  assert.equal(await edgePath(page).count(), 2);
+  await button(page, 'ラベル').click();
+  await button(page, 'すべて表示').click();
+  assert.equal(await labels.count(), 2);
+  await labelToggle.uncheck();
+
+  const legend = page.getByRole('complementary', { name: '関係の凡例' });
+  assert.equal(await legend.count(), 0);
+  await button(page, '凡例').click();
+  assert.equal(await legend.getByRole('listitem').count(), 5);
+  await button(page, '関係の凡例を閉じる').click();
+  assert.equal(await legend.count(), 0);
+  await button(page, '凡例').click();
+  await saved(page);
+  const positionsInDb = new DatabaseSync(dbPath, { readOnly: true });
+  try {
+    const newest = JSON.parse(positionsInDb.prepare('SELECT payload FROM connections ORDER BY rowid DESC LIMIT 1').get().payload);
+    assert.equal(newest.fromPlacementId, await secondCard.getAttribute('data-id'));
+    assert.equal(newest.toPlacementId, await firstCard.getAttribute('data-id'));
+    assert.equal(newest.fromSide, 'bottom');
+    assert.equal(newest.toSide, 'top');
+    assert.equal(newest.labelVisible, false);
+  } finally { positionsInDb.close(); }
+  await page.screenshot({ path: join(output, 'connection-display.png') });
+
   await cardNodes(page).nth(1).dblclick({ position: { x: 33, y: 37 } });
   await details(page).getByLabel('タイトル', { exact: true }).fill('終了時に確定したカード');
   await app.close();
@@ -214,9 +261,12 @@ try {
   ({ app, page } = desktop);
   await saved(page);
   assert.equal(await cardNodes(page).nth(1).getByText('終了時に確定したカード', { exact: true }).count(), 1);
+  assert.equal(await edgePath(page).count(), 2);
+  assert.deepEqual(await page.locator('.edge-label').allTextContents(), ['問いを作るきっかけ']);
+  assert.equal(await page.getByRole('complementary', { name: '関係の凡例' }).getByRole('listitem').count(), 5);
   await app.close();
   desktop = undefined;
-  console.log('PASS: AC-01/02/03/04/05/06/17 desktop UI, SQLite restart, offline and backup/restore');
+  console.log('PASS: desktop UI, Ctrl+Y, four-sided handles, label visibility, legend, restart and backup/restore');
 } catch (error) {
   await desktop?.page.screenshot({ path: join(output, 'failure.png'), timeout: 2500 }).catch(() => {});
   throw error;

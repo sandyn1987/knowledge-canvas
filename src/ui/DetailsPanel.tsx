@@ -126,9 +126,10 @@ export function CardEditor({ draft, isNew, onChange, onDone, onDiscard, onCompos
   </form>;
 }
 
-export function ConnectionEditor({ edge, fields, from, to, onChange, onReverse, onComposing }: {
+export function ConnectionEditor({ edge, fields, from, to, onChange, onLabelVisibility, onReverse, onComposing }: {
   edge: Connection; fields: ConnectionFields; from: string; to: string;
   onChange(fields: ConnectionFields, immediate?: boolean): void;
+  onLabelVisibility(visible: boolean): void;
   onReverse(): void; onComposing(composing: boolean): void;
 }) {
   const style = fields.styleOverrides;
@@ -154,6 +155,8 @@ export function ConnectionEditor({ edge, fields, from, to, onChange, onReverse, 
     </select></label>
     <label className="field"><Label>ラベル</Label><input value={fields.label} placeholder="線の上に表示"
       onChange={event => onChange({ ...fields, label: event.target.value })} /></label>
+    <label className="checkbox-field"><input type="checkbox" checked={edge.labelVisible !== false}
+      onChange={event => onLabelVisibility(event.target.checked)} />ラベルを表示</label>
     <label className="field"><Label>詳細説明</Label><textarea aria-label="詳細説明" value={fields.description} rows={4} placeholder="任意"
       onChange={event => onChange({ ...fields, description: event.target.value })} /></label>
     <details className="stroke-options" key={edge.id}>

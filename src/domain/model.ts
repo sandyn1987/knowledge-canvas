@@ -18,6 +18,7 @@ export const cardKinds = {
 
 export const displayModes = { title: 'タイトル', summary: '要約', full: '全文' } as const;
 export const directions = { none: 'なし', forward: '片方向', both: '双方向', opposing: '対立' } as const;
+export const connectionSides = ['left', 'right', 'top', 'bottom'] as const;
 type Direction = keyof typeof directions;
 
 export const relationTypes = {
@@ -40,6 +41,7 @@ const card = z.strictObject({
 
 const canvas = z.strictObject({
   id, name: nonBlank, description: text, purpose: text, createdAt: utc, updatedAt: utc,
+  showRelationLegend: z.boolean().optional(),
 });
 const placement = z.strictObject({
   id, canvasId: id, cardId: id, x: z.number(), y: z.number(),
@@ -49,9 +51,10 @@ const placement = z.strictObject({
 });
 const connection = z.strictObject({
   id, canvasId: id, fromPlacementId: id, toPlacementId: id,
+  fromSide: z.enum(connectionSides).optional(), toSide: z.enum(connectionSides).optional(),
   relationTypeId: z.enum(['unclassified', 'related', 'causal', 'hierarchy', 'contrast']),
   direction: z.enum(['none', 'forward', 'both', 'opposing']),
-  label: text, description: text,
+  label: text, description: text, labelVisible: z.boolean().optional(),
   styleOverrides: z.strictObject({
     color: z.string().regex(/^#[\da-f]{6}$/i).optional(),
     dashed: z.boolean().optional(), width: z.number().min(1).max(8).optional(),
@@ -68,6 +71,8 @@ export type Card = z.infer<typeof card>;
 export type Canvas = z.infer<typeof canvas>;
 export type Placement = z.infer<typeof placement>;
 export type Connection = z.infer<typeof connection>;
+export type ConnectionSide = typeof connectionSides[number];
+export type ConnectionSides = Pick<Connection, 'fromSide' | 'toSide'>;
 export type Workspace = z.infer<typeof workspace>;
 export type DisplayMode = Placement['displayMode'];
 export type CardFields = Pick<Card, 'title' | 'body' | 'summary' | 'kind'>;
