@@ -1,0 +1,37 @@
+{
+  "name": "knowledge-canvas",
+  "productName": "Knowledge Canvas",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "desktop-dist/desktop/bootstrap.cjs",
+  "engines": { "node": ">=22.14.0" },
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "start": "node scripts/start.mjs",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.desktop.json",
+    "build": "tsc -p tsconfig.desktop.json && vite build",
+    "test": "tsc -p tsconfig.desktop.json && node --test tests/*.test.mjs",
+    "test:ui": "node tests/ui.mjs",
+    "test:perf": "node tests/performance.mjs"
+  },
+  "dependencies": {
+    "@xyflow/react": "12.12.1",
+    "lucide-react": "1.97.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "react-markdown": "10.1.0",
+    "remark-gfm": "4.0.1",
+    "zod": "4.6.7",
+    "zustand": "5.1.1"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.8",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "electron": "45.8.3",
+    "playwright-core": "1.66.1",
+    "typescript": "5.9.3",
+    "vite": "8.4.6"
+  }
+}

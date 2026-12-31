@@ -1,0 +1,14 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "NodeNext",
+    "strict": true,
+    "skipLibCheck": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "types": ["node"],
+    "rootDir": ".",
+    "outDir": "desktop-dist"
+  },
+  "include": ["desktop", "src/domain", "src/persistence/contract.ts"]
+}

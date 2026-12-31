@@ -1,0 +1,98 @@
+import {
+  DEFAULT_WIDTH, MAX_WIDTH, MIN_WIDTH, type Card, type CardFields, type Connection, type ConnectionFields,
+  type DisplayMode, type Placement, type Workspace,
+} from './model.js';
+
+export const emptyCard: CardFields = { title: '', body: '', summary: '', kind: 'note' };
+
+export function hasCardContent(card: CardFields) {
+  return Boolean(card.title.trim() || card.body.trim());
+}
+
+export function addCard(workspace: Workspace, cardId: string, placementId: string, canvasId: string,
+  position: { x: number; y: number }, fields: CardFields): Workspace {
+  if (!hasCardContent(fields) || !workspace.canvases.some(canvas => canvas.id === canvasId) ||
+      workspace.cards.some(card => card.id === cardId) || workspace.placements.some(item => item.id === placementId)) {
+    return workspace;
+  }
+  const now = new Date().toISOString();
+  const card: Card = { ...fields, id: cardId, createdAt: now, updatedAt: now };
+  const zOrder = workspace.placements.reduce((max, item) => Math.max(max, item.zOrder), 0) + 1;
+  const placement: Placement = {
+    ...position, id: placementId, canvasId, cardId, width: DEFAULT_WIDTH, displayMode: 'full', zOrder,
+  };
+  return { ...workspace, cards: [...workspace.cards, card], placements: [...workspace.placements, placement] };
+}
+
+export function editCard(workspace: Workspace, id: string, fields: CardFields): Workspace {
+  const original = workspace.cards.find(card => card.id === id);
+  if (!original || !hasCardContent(fields) ||
+      (Object.keys(fields) as (keyof CardFields)[]).every(key => fields[key] === original[key])) return workspace;
+  const card = { ...original, ...fields, updatedAt: new Date().toISOString() };
+  return { ...workspace, cards: workspace.cards.map(item => item.id === id ? card : item) };
+}
+
+type PlacementChange = Partial<Pick<Placement, 'x' | 'y' | 'width' | 'displayMode'>>;
+
+export function changePlacements(workspace: Workspace, changes: ReadonlyMap<string, PlacementChange>): Workspace {
+  let changed = false;
+  const placements = workspace.placements.map(item => {
+    const patch = changes.get(item.id);
+    if (!patch) return item;
+    const x = Number.isFinite(patch.x) ? patch.x! : item.x;
+    const y = Number.isFinite(patch.y) ? patch.y! : item.y;
+    const width = Number.isFinite(patch.width) ? Math.max(MIN_WIDTH, Math.min(MAX_WIDTH, patch.width!)) : item.width;
+    const displayMode = patch.displayMode ?? item.displayMode;
+    if (x === item.x && y === item.y && width === item.width && displayMode === item.displayMode) return item;
+    changed = true;
+    return { ...item, x, y, width, displayMode };
+  });
+  return changed ? { ...workspace, placements } : workspace;
+}
+
+export function setDisplayMode(workspace: Workspace, ids: string[], displayMode: DisplayMode) {
+  return changePlacements(workspace, new Map(ids.map(id => [id, { displayMode }])));
+}
+
+export function addConnection(workspace: Workspace, id: string, fromPlacementId: string,
+  toPlacementId: string): Workspace {
+  const from = workspace.placements.find(item => item.id === fromPlacementId);
+  const to = workspace.placements.find(item => item.id === toPlacementId);
+  if (!from || !to || from.id === to.id || from.canvasId !== to.canvasId ||
+      workspace.connections.some(item => item.id === id)) return workspace;
+  const edge: Connection = {
+    id, canvasId: from.canvasId, fromPlacementId, toPlacementId,
+    relationTypeId: 'unclassified', direction: 'none', label: '', description: '',
+  };
+  return { ...workspace, connections: [...workspace.connections, edge] };
+}
+
+export function editConnection(workspace: Workspace, id: string, fields: ConnectionFields, reverse = false): Workspace {
+  const original = workspace.connections.find(item => item.id === id);
+  if (!original || (!reverse &&
+      (Object.keys(fields) as (keyof ConnectionFields)[]).every(key => fields[key] === original[key]))) return workspace;
+  const edge = { ...original, ...fields };
+  if (reverse) [edge.fromPlacementId, edge.toPlacementId] = [edge.toPlacementId, edge.fromPlacementId];
+  return { ...workspace, connections: workspace.connections.map(item => item.id === id ? edge : item) };
+}
+
+export function deletionImpact(workspace: Workspace, placementIds: string[], edgeIds: string[]) {
+  const selectedPlacements = new Set(placementIds);
+  const selectedEdges = new Set(edgeIds);
+  const placements = workspace.placements.filter(item => selectedPlacements.has(item.id));
+  const surviving = new Set(workspace.placements.filter(item => !selectedPlacements.has(item.id)).map(item => item.cardId));
+  const cards = new Set(placements.map(item => item.cardId).filter(id => !surviving.has(id)));
+  const edges = workspace.connections.filter(edge => selectedEdges.has(edge.id) ||
+    selectedPlacements.has(edge.fromPlacementId) || selectedPlacements.has(edge.toPlacementId));
+  return { placements: new Set(placements.map(item => item.id)), cards, edges: new Set(edges.map(edge => edge.id)) };
+}
+
+export function deleteSelection(workspace: Workspace, placementIds: string[], edgeIds: string[]): Workspace {
+  const impact = deletionImpact(workspace, placementIds, edgeIds);
+  if (!impact.placements.size && !impact.edges.size) return workspace;
+  return {
+    ...workspace, placements: workspace.placements.filter(item => !impact.placements.has(item.id)),
+    cards: workspace.cards.filter(item => !impact.cards.has(item.id)),
+    connections: workspace.connections.filter(item => !impact.edges.has(item.id)),
+  };
+}
